@@ -47,6 +47,7 @@ public class SpectrumForm : Form
     private int sampleRate = 48000;
 
     private float sensitivity = 1f;
+    private float bassSensitivity = 1f;
 
     private float bassLevel;
     private float bassAverage;
@@ -366,11 +367,11 @@ public class SpectrumForm : Form
             if (stereoFrames > 0)
             {
                 stereoTargets[0] = Math.Clamp(
-                    MathF.Sqrt(leftSum / stereoFrames) * 3f,
+                    MathF.Sqrt(leftSum / stereoFrames) * 5f,
                     0, 1);
 
                 stereoTargets[1] = Math.Clamp(
-                    MathF.Sqrt(rightSum / stereoFrames) * 3f,
+                    MathF.Sqrt(rightSum / stereoFrames) * 5f,
                     0, 1);
             }
         }
@@ -518,127 +519,145 @@ public class SpectrumForm : Form
     // =====================================================
 
     private void UpdateAnimation()
+{
+    lock (audioLock)
     {
-        lock (audioLock)
+        if ((DateTime.UtcNow - lastAudioData).TotalMilliseconds > 200)
         {
-            if ((DateTime.UtcNow - lastAudioData).TotalMilliseconds > 200)
-            {
-                Array.Clear(targets, 0, targets.Length);
-                Array.Clear(waveform, 0, waveform.Length);
-                Array.Clear(stereoTargets, 0, stereoTargets.Length);
+            Array.Clear(targets, 0, targets.Length);
+            Array.Clear(waveform, 0, waveform.Length);
+            Array.Clear(stereoTargets, 0, stereoTargets.Length);
 
-                bassLevel = 0;
+            bassLevel = 0;
+        }
+
+        // =====================================================
+        // SPECTRUM ANIMATION
+        // =====================================================
+
+        for (int i = 0; i < Bands; i++)
+        {
+            previousLevels[i] = levels[i];
+
+            float target = Math.Clamp(
+                targets[i] * sensitivity, 0f, 1f);
+
+            float speed = target > levels[i]
+                ? 0.65f
+                : 0.18f;
+
+            levels[i] +=
+                (target - levels[i]) * speed;
+
+            if (levels[i] >= peaks[i])
+            {
+                peaks[i] = levels[i];
+                peakHold[i] = 18;
             }
-
-            for (int i = 0; i < Bands; i++)
+            else if (peakHold[i] > 0)
             {
-                previousLevels[i] = levels[i];
-
-                float target = Math.Clamp(
-                    targets[i] * sensitivity, 0, 1);
-
-                float speed = target > levels[i]
-                    ? 0.55f
-                    : 0.12f;
-
-                levels[i] +=
-                    (target - levels[i]) * speed;
-
-                if (levels[i] >= peaks[i])
-                {
-                    peaks[i] = levels[i];
-                    peakHold[i] = 18;
-                }
-                else if (peakHold[i] > 0)
-                {
-                    peakHold[i]--;
-                }
-                else
-                {
-                    peaks[i] = Math.Max(
-                        levels[i],
-                        peaks[i] - 0.007f);
-                }
-            }
-
-            for (int ch = 0; ch < 2; ch++)
-            {
-                float target = Math.Clamp(
-                    stereoTargets[ch] * sensitivity,
-                    0, 1);
-
-                float speed = target > stereoLevels[ch]
-                    ? 0.45f
-                    : 0.10f;
-
-                stereoLevels[ch] +=
-                    (target - stereoLevels[ch]) * speed;
-
-                if (stereoLevels[ch] >= stereoPeaks[ch])
-                {
-                    stereoPeaks[ch] = stereoLevels[ch];
-                    stereoPeakHold[ch] = 18;
-                }
-                else if (stereoPeakHold[ch] > 0)
-                {
-                    stereoPeakHold[ch]--;
-                }
-                else
-                {
-                    stereoPeaks[ch] = Math.Max(
-                        stereoLevels[ch],
-                        stereoPeaks[ch] - 0.008f);
-                }
-            }
-
-            float adjustedBass = Math.Clamp(
-                bassLevel * sensitivity, 0, 1);
-
-            bassAverage +=
-                (adjustedBass - bassAverage) * 0.025f;
-
-            if (adjustedBass > bassEnvelope)
-            {
-                bassEnvelope +=
-                    (adjustedBass - bassEnvelope) * 0.75f;
+                peakHold[i]--;
             }
             else
             {
-                bassEnvelope *= 0.87f;
-            }
-
-            if (beatCooldown > 0)
-                beatCooldown--;
-
-            bool beat =
-                adjustedBass > 0.18f &&
-                adjustedBass > bassAverage * 1.35f &&
-                beatCooldown == 0;
-
-            if (beat)
-            {
-                beatFlash = 1f;
-                beatRing = 0f;
-                beatCooldown = 12;
-            }
-
-            beatFlash *= 0.84f;
-
-            beatRing = Math.Min(
-                1f, beatRing + 0.035f);
-
-            bassPulse = Math.Clamp(
-                bassEnvelope * 1.5f +
-                beatFlash * 0.5f,
-                0, 1);
-
-            for (int i = 0; i < WavePoints; i++)
-            {
-                displayWave[i] +=
-                    (waveform[i] - displayWave[i]) * 0.65f;
+                peaks[i] = Math.Max(
+                    levels[i],
+                    peaks[i] - 0.007f);
             }
         }
+
+        // =====================================================
+        // STEREO METERS
+        // =====================================================
+
+        for (int ch = 0; ch < 2; ch++)
+        {
+            float target = Math.Clamp(
+                stereoTargets[ch] * sensitivity,
+                0f, 1f);
+
+            float speed = target > stereoLevels[ch]
+                ? 0.45f
+                : 0.10f;
+
+            stereoLevels[ch] +=
+                (target - stereoLevels[ch]) * speed;
+
+            if (stereoLevels[ch] >= stereoPeaks[ch])
+            {
+                stereoPeaks[ch] = stereoLevels[ch];
+                stereoPeakHold[ch] = 18;
+            }
+            else if (stereoPeakHold[ch] > 0)
+            {
+                stereoPeakHold[ch]--;
+            }
+            else
+            {
+                stereoPeaks[ch] = Math.Max(
+                    stereoLevels[ch],
+                    stereoPeaks[ch] - 0.008f);
+            }
+        }
+
+        // =====================================================
+        // BASS ANIMATION - SEPARATE CALIBRATION
+        // =====================================================
+
+        float adjustedBass = Math.Clamp(
+            bassLevel * bassSensitivity,
+            0f, 1f);
+
+        bassAverage +=
+            (adjustedBass - bassAverage) * 0.025f;
+
+        if (adjustedBass > bassEnvelope)
+        {
+            bassEnvelope +=
+                (adjustedBass - bassEnvelope) * 0.75f;
+        }
+        else
+        {
+            bassEnvelope *= 0.87f;
+        }
+
+        if (beatCooldown > 0)
+            beatCooldown--;
+
+        // Justerad beat-detektering
+        bool beat =
+            adjustedBass > 0.18f &&
+            adjustedBass > bassAverage * 1.35f &&
+            beatCooldown == 0;
+
+        if (beat)
+        {
+            beatFlash = 1f;
+            beatRing = 0f;
+            beatCooldown = 12;
+        }
+
+        beatFlash *= 0.84f;
+
+        beatRing = Math.Min(
+            1f, beatRing + 0.035f);
+
+        bassPulse = Math.Clamp(
+            bassEnvelope * 1.5f +
+            beatFlash * 0.5f,
+            0f, 1f);
+
+        // =====================================================
+        // OSCILLOSCOPE ANIMATION
+        // =====================================================
+
+        for (int i = 0; i < WavePoints; i++)
+        {
+            displayWave[i] +=
+                (waveform[i] - displayWave[i]) * 0.65f;
+        }
     }
+}
 
     // =====================================================
     // PAINT
@@ -788,7 +807,7 @@ public class SpectrumForm : Form
             float x = area.X +
                 i / (float)(WavePoints - 1) * area.Width;
 
-            float gain = 5.0f * sensitivity;
+            float gain = 6.0f * sensitivity;
 
             float sample = MathF.Tanh(displayWave[i] * gain);
 
