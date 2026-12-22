@@ -410,81 +410,108 @@ public class SpectrumForm : Form
     // =====================================================
 
     private void CalculateFFT()
+{
+    Complex[] fft = new Complex[FftSize];
+
+    double windowSum = 0;
+
+    // Hann-fönster
+    for (int i = 0; i < FftSize; i++)
     {
-        Complex[] fft = new Complex[FftSize];
+        double window =
+            0.5 * (1.0 - Math.Cos(
+                2.0 * Math.PI * i / (FftSize - 1)));
 
-        for (int i = 0; i < FftSize; i++)
-        {
-            double window =
-                0.5 * (1 - Math.Cos(
-                    2 * Math.PI * i / (FftSize - 1)));
+        fft[i].X = (float)(samples[i] * window);
+        fft[i].Y = 0;
 
-            fft[i].X = (float)(samples[i] * window);
-            fft[i].Y = 0;
-        }
-
-        FastFourierTransform.FFT(true, FftBits, fft);
-
-        float[] spectrum = new float[FftSize / 2];
-
-        for (int i = 1; i < spectrum.Length; i++)
-        {
-            float real = fft[i].X;
-            float imag = fft[i].Y;
-
-            spectrum[i] = MathF.Sqrt(
-                real * real + imag * imag);
-        }
-
-        double minFreq = 30;
-        double maxFreq = Math.Min(18000, sampleRate / 2.0);
-
-        float bassSum = 0;
-        int bassCount = 0;
-
-        for (int band = 0; band < Bands; band++)
-        {
-            double f1 = minFreq *
-                Math.Pow(maxFreq / minFreq,
-                    band / (double)Bands);
-
-            double f2 = minFreq *
-                Math.Pow(maxFreq / minFreq,
-                    (band + 1) / (double)Bands);
-
-            int start = Math.Clamp(
-                (int)(f1 * FftSize / sampleRate),
-                1, spectrum.Length - 1);
-
-            int end = Math.Clamp(
-                (int)(f2 * FftSize / sampleRate),
-                start + 1, spectrum.Length);
-
-            float sum = 0;
-
-            for (int i = start; i < end; i++)
-                sum += spectrum[i];
-
-            float magnitude = sum / (end - start);
-
-            float db = 20 * MathF.Log10(
-                magnitude + 0.000001f);
-
-            targets[band] = Math.Clamp(
-                (db + 65) / 55f,
-                0, 1);
-
-            if (band < 12)
-            {
-                bassSum += targets[band];
-                bassCount++;
-            }
-        }
-
-        bassLevel = bassCount > 0
-            ? bassSum / bassCount
-            : 0;
+        windowSum += window;
     }
+
+    // NAudio FFT
+    FastFourierTransform.FFT(true, FftBits, fft);
+
+    float[] spectrum = new float[FftSize / 2];
+
+    // Ensidigt amplitudspektrum
+    for (int i = 1; i < spectrum.Length; i++)
+    {
+        double real = fft[i].X;
+        double imag = fft[i].Y;
+
+        double magnitude = Math.Sqrt(
+            real * real + imag * imag);
+
+        // NAudio:s FFT använder 1/N-normalisering.
+        // Kompensera för den samt Hann-fönstret.
+        double amplitude =
+            magnitude * FftSize * 2.0 / windowSum;
+
+        spectrum[i] = (float)amplitude;
+    }
+
+    const double minFreq = 30.0;
+
+    double maxFreq = Math.Min(
+        18000.0,
+        sampleRate / 2.0);
+
+    const float minDb = -80f;
+    const float maxDb = 0f;
+
+    float bassSum = 0;
+    int bassCount = 0;
+
+    for (int band = 0; band < Bands; band++)
+    {
+        double f1 = minFreq *
+            Math.Pow(
+                maxFreq / minFreq,
+                band / (double)Bands);
+
+        double f2 = minFreq *
+            Math.Pow(
+                maxFreq / minFreq,
+                (band + 1) / (double)Bands);
+
+        int start = Math.Clamp(
+            (int)(f1 * FftSize / sampleRate),
+            1,
+            spectrum.Length - 1);
+
+        int end = Math.Clamp(
+            (int)(f2 * FftSize / sampleRate),
+            start + 1,
+            spectrum.Length);
+
+        double sum = 0;
+
+        for (int i = start; i < end; i++)
+            sum += spectrum[i];
+
+        double amplitude = sum / (end - start);
+
+        // dBFS
+        double db = 20.0 * Math.Log10(
+            Math.Max(amplitude, 1e-12));
+
+        // Fast visningsskala: -80 till 0 dBFS
+        targets[band] = Math.Clamp(
+            (float)((db - minDb) / (maxDb - minDb)),
+            0f,
+            1f);
+
+        if (band < 12)
+        {
+            bassSum += targets[band];
+            bassCount++;
+        }
+    }
+
+    bassLevel = bassCount > 0
+        ? bassSum / bassCount
+        : 0f;
+}
 
     // =====================================================
     // ANIMATION
@@ -750,7 +777,9 @@ public class SpectrumForm : Form
         RectangleF area = layout.Oscilloscope;
 
         float centerY = area.Y + area.Height / 2f;
-        float amplitude = area.Height * 0.45f;
+
+        // 1.0 motsvarar full digital amplitud (0 dBFS)
+        float amplitude = area.Height * 0.5f;
 
         PointF[] points = new PointF[WavePoints];
 
@@ -759,9 +788,9 @@ public class SpectrumForm : Form
             float x = area.X +
                 i / (float)(WavePoints - 1) * area.Width;
 
-            float sample = Math.Clamp(
-                displayWave[i] * 3.5f * sensitivity,
-                -1, 1);
+            float gain = 5.0f * sensitivity;
+
+            float sample = MathF.Tanh(displayWave[i] * gain);
 
             float y = centerY - sample * amplitude;
 
@@ -769,6 +798,11 @@ public class SpectrumForm : Form
         }
 
         Color color = ThemeColor(0.15f);
+
+        // Begränsa ritningen till oscilloskopets område
+        GraphicsState state = g.Save();
+
+        g.SetClip(area);
 
         using (var glow = new Pen(
             Color.FromArgb(35, color),
@@ -785,7 +819,9 @@ public class SpectrumForm : Form
             line.LineJoin = LineJoin.Round;
             g.DrawLines(line, points);
         }
-    }
+
+        g.Restore(state);
+}
 
     // =====================================================
     // SPECTRUM
