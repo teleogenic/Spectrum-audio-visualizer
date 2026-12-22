@@ -46,5 +46,5 @@ See `NAudio-LICENSE.txt` for the full license text.
 
 ## Copyright
 
-Copyright © 2026 Stefan Anderson.  
+Copyright © 2026 Stefan Anderson.
 All rights reserved.
