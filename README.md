@@ -12,7 +12,6 @@ waveforms, stereo level meters, and bass-reactive effects.
 - Mirrored stereo level meters
 - Bass-reactive glow and expanding rings
 - Three selectable color themes
-- Adjustable sensitivity
 - Responsive layout and fullscreen mode
 
 ## Requirements
@@ -34,7 +33,6 @@ Spectrum automatically visualizes the system audio.
 |-----|--------|
 | F11 | Toggle fullscreen |
 | C | Change color theme |
-| + / - | Adjust sensitivity |
 | Esc | Exit |
 
 ## Third-Party Software
